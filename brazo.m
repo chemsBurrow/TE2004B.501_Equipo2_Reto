@@ -1,8 +1,8 @@
 %{
+ * Archivo: brazo.m
  * Descripción: Controla el brazo robótico UFACTORY Lite 6 mediante
  * MATLAB y el xArm Python SDK para el ensamblaje del
  * rompecabezas. 
- *
  * Autores:
  * [Santiago Alejandro Muradás Ramírez, A01739610]
  * [Adolfo Rodríguez Rodríguez, A01739189]
