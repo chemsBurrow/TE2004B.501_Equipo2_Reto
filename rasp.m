@@ -1,5 +1,5 @@
 %{
- * Archivo: vision_rpi.m
+ * Archivo: rasp.m
  * Descripción: Adquiere imágenes mediante una Raspberry Pi 5,
  * identifica las piezas del rompecabezas y calcula sus coordenadas
  * de origen, destino y ángulos de rotación. Envía los datos al
