@@ -8,7 +8,7 @@
  * Autores: [Santiago Alejandro Muradás Ramírez, A01739610]
  *          [Adolfo Rodríguez Rodríguez, A01739189]
  *          [Juliana López Carbonell, A01739515]
- * Fecha: [DD/MM/AAAA]
+ * Fecha: [01/12/2026]
 %}
 
 function vision_rpi()
