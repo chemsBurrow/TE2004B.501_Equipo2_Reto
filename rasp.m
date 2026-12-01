@@ -1,18 +1,37 @@
+%{
+ * Archivo: vision_rpi.m
+ * Descripción: Adquiere imágenes mediante una Raspberry Pi 5,
+ * identifica las piezas del rompecabezas y calcula sus coordenadas
+ * de origen, destino y ángulos de rotación. Envía los datos al
+ * subsistema de control robótico mediante ThingSpeak.
+ *
+ * Autores: [Santiago Alejandro Muradás Ramírez, A01739610]
+ *          [Adolfo Rodríguez Rodríguez, A01739189]
+ *          [Juliana López Carbonell, A01739515]
+ * Fecha: [DD/MM/AAAA]
+%}
+
 function vision_rpi()
-    %% 1. CONFIGURACIÓN THINGSPEAK Y RASPBERRY PI 5
+    %% 1. Configuración de ThingSpeak y Raspberry Pi 5
+    % Establece la conexión con la Raspberry Pi, la cámara
+    % y el canal de comunicación de ThingSpeak.
+
     channelID   = 3603656;
     writeAPIKey = 'LCKHRCVTRU1YHRBS';
 
     % Conexión a la Raspberry Pi 5
     r = raspi('192.168.137.157', 'roro', 'roro');
-    
+
     % Conectar a la Logitech C270 USB en máxima resolución HD (1280x720)
     w = webcam(r, 1, '1280x960');
 
     colores_secuencia = {'verde', 'naranja', 'azul', 'rosa', 'amarillo'};
     usar_snap_a_nube  = false;
 
-    %% 2. CAPTURA DESDE LA CÁMARA DE LA RASP 5
+    %% 2. Captura de imágenes
+    % Adquiere la imagen del tablero y prepara la imagen
+    % de referencia del rompecabezas resuelto.
+
     % Descartar frames iniciales para estabilizar exposición automática
     for k = 1:5
         i = snapshot(w);
@@ -26,7 +45,10 @@ function vision_rpi()
     end
     solved = imcrop(solved, [0 27 1280 720]);
 
-    %% 3. DETECCIÓN DEL TABLERO, CALIBRACIÓN ESPACIAL 2D DE BLANCO Y HOMOGRAFÍAS
+    %% 3. Calibración del tablero
+    % Detecta las esquinas, corrige las variaciones de iluminación
+    % y establece la transformación de píxeles a milímetros.
+
     [cornershor, cornersver] = encontrar_esquinas(imag);
     if any(isnan(cornershor))
         clear r;
@@ -66,7 +88,10 @@ function vision_rpi()
         mask_tablero_sol = mask_tablero;
     end
 
-    %% 4. PROCESAR TODOS LOS COLORES Y ACUMULAR COORDENADAS
+    %% 4. Detección de piezas y cálculo de coordenadas
+    % Identifica las piezas por color y determina sus posiciones
+    % iniciales, finales y ángulos de rotación.
+
     xs_orig = []; ys_orig = [];
     xs_dest = []; ys_dest = [];
     giros   = [];
@@ -135,7 +160,10 @@ function vision_rpi()
         error('No se detectó ninguna pieza para enviar.');
     end
 
-    %% 5. ENVIAR LOTE COMPLETO A THINGSPEAK
+    %% 5. Envío de datos a ThingSpeak
+    % Agrupa las coordenadas y los ángulos en un lote
+    % de datos y los publica en el canal de ThingSpeak.
+
     job_id = num2str(round(posixtime(datetime('now'))));
 
     str_x_orig = strjoin(compose('%.2f', xs_orig), ',');
@@ -158,8 +186,13 @@ function vision_rpi()
 end
 
 
-%% ==================== FUNCIONES LOCALES ====================
+%% Funciones locales
 
+%{
+ * Corrige las variaciones de iluminación de la imagen
+ * utilizando el marco blanco del tablero como referencia.
+ * Ajusta individualmente los canales RGB.
+%}
 function img_calibrada = calibrar_blanco_marco(img, cornershor, cornersver)
     [H, W, ~] = size(img);
     mask_int = poly2mask(cornershor, cornersver, H, W);
@@ -197,6 +230,10 @@ function img_calibrada = calibrar_blanco_marco(img, cornershor, cornersver)
 end
 
 
+%{
+ * Identifica las cuatro esquinas del tablero mediante
+ * segmentación HSV y el cálculo de la envolvente convexa.
+%}
 function [cornershor, cornersver] = encontrar_esquinas(imag)
     frame = rgb2hsv(imag);
     H = frame(:,:,1); S = frame(:,:,2); V = frame(:,:,3);
@@ -226,6 +263,11 @@ function [cornershor, cornersver] = encontrar_esquinas(imag)
 end
 
 
+%{
+ * Identifica las piezas mediante umbrales HSV y operaciones
+ * morfológicas. Obtiene su área, máscara binaria y punto
+ * de agarre. Ordena las piezas del mismo color por área.
+%}
 function piezas = detectar_piezas_color(img, color_nombre, mask_tablero)
     hsv = rgb2hsv(img);
     img_h = hsv(:,:,1); img_s = hsv(:,:,2); img_v = hsv(:,:,3);
@@ -296,7 +338,7 @@ function piezas = detectar_piezas_color(img, color_nombre, mask_tablero)
         blanco = (sub_s <= 0.25) & (sub_v >= 0.68);
         blanco = bwareaopen(blanco, 10);
         prop_b = regionprops(blanco, 'Area', 'Centroid');
-        
+
         if ~isempty(prop_b)
             [~, idx] = max([prop_b.Area]);
             cx = x1 + prop_b(idx).Centroid(1) - 1;
@@ -318,6 +360,10 @@ function piezas = detectar_piezas_color(img, color_nombre, mask_tablero)
 end
 
 
+%{
+ * Calcula el ángulo de rotación comparando siluetas mediante
+ * IoU (Intersection over Union) en incrementos de 2 grados.
+%}
 function mejor_angulo = calcular_rotacion_silueta(mask_actual, mask_solved, tform_cam2robot)
     ref_mm = imref2d([320, 320], [90, 410], [-160, 160]);
     act_mm = imwarp(mask_actual, tform_cam2robot, 'OutputView', ref_mm);
@@ -355,6 +401,10 @@ function mejor_angulo = calcular_rotacion_silueta(mask_actual, mask_solved, tfor
 end
 
 
+%{
+ * Extrae una región centrada en el centroide del objeto
+ * de mayor área para facilitar la comparación de siluetas.
+%}
 function parche = extraer_parche_centrado(mask_bin, radio)
     props = regionprops(mask_bin, 'Centroid', 'Area');
     if isempty(props)
