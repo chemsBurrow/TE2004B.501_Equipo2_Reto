@@ -135,7 +135,7 @@ for k = 1:num_piezas
     pause(0.3);
 end
 
-% 9) Regresar a casa
+% 9) Regresar a casa tras colocar todas las piezas
 arm.set_position(pyargs('x', 100, 'y', 0, 'z', 150, ... 
     'roll', 180, 'pitch', 0, 'yaw', 0, 'speed', int32(100), 'wait', true, 'radius', int32(10)));
 pause(0.5);
