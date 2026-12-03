@@ -26,6 +26,9 @@ function vision_rpi()
     w = webcam(r, 1, '1280x960');
 
     colores_secuencia = {'verde', 'naranja', 'azul', 'rosa', 'amarillo'};
+    % Esta variable se utilizó para pruebas de relación brazo/nube de puntos.
+    % Cuando es true, el brazo se dirige a las coordenadas del punto más cercano al objetivo.
+    % De lo contrario, calcula la posición real usando la nube
     usar_snap_a_nube  = false;
 
     %% 2. Captura de imágenes
@@ -49,30 +52,33 @@ function vision_rpi()
     % Detecta las esquinas, corrige las variaciones de iluminación
     % y establece la transformación de píxeles a milímetros.
 
-    [cornershor, cornersver] = encontrar_esquinas(imag);
+    [cornershor, cornersver] = encontrar_esquinas(imag); % funcion local para localizar esquinas
     if any(isnan(cornershor))
         clear r;
         error('No se detectaron las 4 esquinas del tablero. Revisa iluminación/umbrales.');
     end
 
-    imag = calibrar_blanco_marco(imag, cornershor, cornersver);
+    imag = calibrar_blanco_marco(imag, cornershor, cornersver); % funcion local para reduccion de errores por iluminacion
 
+    % repetir para imagen del modelo resuelto
     [cornershor_sol, cornersver_sol] = encontrar_esquinas(solved);
     if ~any(isnan(cornershor_sol))
         solved = calibrar_blanco_marco(solved, cornershor_sol, cornersver_sol);
     end
 
-    N = 10; % Tablero de 10x10 cuadros
+    N = 10; % Tablero de 10x10 cuadros, ampliable para mejorar la presicion
     puntos_plano = [0, 0; 
                     N, 0; 
                     N, N; 
                     0, N];
     puntos_img   = [cornershor(:), cornersver(:)];
 
+    %Las siguientes funciones de matlab calculan la ubicación de los puntos de la nube de acuerdo a las 4 esquinas de referencia
     tform_plano2img = fitgeotrans(puntos_plano, puntos_img, 'projective');
-    [gx, gy] = meshgrid(0:N, 0:N);
-    nube_puntos = transformPointsForward(tform_plano2img, [gx(:), gy(:)]);
+    [gx, gy] = meshgrid(0:N, 0:N); 
+    nube_puntos = transformPointsForward(tform_plano2img, [gx(:), gy(:)]); 
 
+    %Se traducen los puntos de la nube a las coordenadas del robot con las mismas funciones
     puntos_robot = [ 406, -147;   % Esquina 1
                      110, -147;   % Esquina 2
                      105,  145;   % Esquina 3
@@ -102,8 +108,8 @@ function vision_rpi()
 
     for c = 1:numel(colores_secuencia)
         color_objetivo = colores_secuencia{c};
-        piezas_act = detectar_piezas_color(imag, color_objetivo, mask_tablero);
-        piezas_sol = detectar_piezas_color(solved, color_objetivo, mask_tablero_sol);
+        piezas_act = detectar_piezas_color(imag, color_objetivo, mask_tablero); %funcion local de deteccion de piezas y agarres
+        piezas_sol = detectar_piezas_color(solved, color_objetivo, mask_tablero_sol); %repetir para modelo resuelto
 
         if isempty(piezas_act)
             warning('No se encontró ninguna pieza de color: %s', color_objetivo);
@@ -117,6 +123,7 @@ function vision_rpi()
 
         num_piezas = min(numel(piezas_act), numel(piezas_sol));
 
+        % determinacion de coordenadas de las piezas
         for k = 1:num_piezas
             muesca_px  = piezas_act(k).muesca_px;
             muesca_px0 = piezas_sol(k).muesca_px;
@@ -131,16 +138,17 @@ function vision_rpi()
                 x_dest = nube_robot_mm(nodo_idx, 1);
                 y_dest = nube_robot_mm(nodo_idx, 2);
             else
-                muesca_mm = transformPointsForward(tform_cam2robot, muesca_px);
+                muesca_mm = transformPointsForward(tform_cam2robot, muesca_px); %funcion matlab que hace el calculo de coordenadas respecto a la nube automaticamente
                 x_dest = muesca_mm(1);
                 y_dest = muesca_mm(2);
             end
 
+            %calculo de coordenadas en el modelo resuelto
             muesca_mm0 = transformPointsForward(tform_cam2robot, muesca_px0);
             x_dest0 = muesca_mm0(1);
             y_dest0 = muesca_mm0(2);
 
-            delta_ang = calcular_rotacion_silueta(piezas_act(k).mask, piezas_sol(k).mask, tform_cam2robot);
+            delta_ang = calcular_rotacion_silueta(piezas_act(k).mask, piezas_sol(k).mask, tform_cam2robot); %funcion local para calculo de rotacion
 
             xs_orig(end+1) = x_dest;    %#ok<AGROW>
             ys_orig(end+1) = y_dest;    %#ok<AGROW>
@@ -238,6 +246,7 @@ function [cornershor, cornersver] = encontrar_esquinas(imag)
     frame = rgb2hsv(imag);
     H = frame(:,:,1); S = frame(:,:,2); V = frame(:,:,3);
 
+    %umbrales de los colores del tablero
     Umbralr = (H >= 0.00 & H <= 0.09) & (S >= 0.39 & S <= 0.54) & (V >= 0.52 & V <= 1.00);
     Umbralb = (H >= 0.52 & H <= 0.63) & (S >= 0.45 & S <= 1.00) & (V >= 0.43 & V <= 1.00);
 
@@ -250,7 +259,7 @@ function [cornershor, cornersver] = encontrar_esquinas(imag)
         return;
     end
 
-    k = convhull(cols, rows);
+    k = convhull(cols, rows); %funcion matlab que genera el poligono minimo que cubre todos los pixeles de los umbrales (envolvente convexa)
     hull_x = cols(k); hull_y = rows(k);
 
     [~, idx1] = min(hull_x + hull_y); % Arriba-Izq
@@ -309,6 +318,7 @@ function piezas = detectar_piezas_color(img, color_nombre, mask_tablero)
              (img_s >= s_min & img_s <= s_max) & ...
              (img_v >= v_min & img_v <= v_max) & mask_tablero;
 
+    %se eliminan pixeles sobrantes dentro del umbral
     if usar_morfologia
         umbral = imerode(umbral, strel('disk', 3));
         umbral = imdilate(umbral, strel('disk', 7));
@@ -317,7 +327,7 @@ function piezas = detectar_piezas_color(img, color_nombre, mask_tablero)
 
     umbral = imclearborder(umbral);
     [~, L] = bwboundaries(umbral, 'noholes');
-    prop = regionprops(L, 'BoundingBox', 'Centroid', 'Area');
+    prop = regionprops(L, 'BoundingBox', 'Centroid', 'Area'); %funcion matlab que devuelve caracteristicas de la(s) figura(s) dentro del umbral
 
     piezas = struct('muesca_px', {}, 'mask', {}, 'area', {});
 
@@ -326,12 +336,14 @@ function piezas = detectar_piezas_color(img, color_nombre, mask_tablero)
             continue;
         end
 
+        %genera un rectangulo que envuelve la figura
         rect = prop(n).BoundingBox;
         x1 = max(1, floor(rect(1)));
         y1 = max(1, floor(rect(2)));
         x2 = min(size(img, 2), ceil(rect(1) + rect(3)));
         y2 = min(size(img, 1), ceil(rect(2) + rect(4)));
 
+        %se busca el agarre(blanco) dentro del rectangulo de la figura
         sub_s = img_s(y1:y2, x1:x2);
         sub_v = img_v(y1:y2, x1:x2);
 
@@ -339,10 +351,11 @@ function piezas = detectar_piezas_color(img, color_nombre, mask_tablero)
         blanco = bwareaopen(blanco, 10);
         prop_b = regionprops(blanco, 'Area', 'Centroid');
 
+        %se calcula posicion del agarre con el centroide de la figura extraido de regionprops
         if ~isempty(prop_b)
             [~, idx] = max([prop_b.Area]);
             cx = x1 + prop_b(idx).Centroid(1) - 1;
-            cy = y1 + prop_b(idx).Centroid(2) - 1 + 10;
+            cy = y1 + prop_b(idx).Centroid(2) - 1 + 10; %pequeño offset de 10 pixeles para eliminar error de coordenadas por perspectiva
         else
             cx = prop(n).Centroid(1);
             cy = prop(n).Centroid(2);
@@ -373,7 +386,7 @@ function mejor_angulo = calcular_rotacion_silueta(mask_actual, mask_solved, tfor
     sol_mm = imfill(sol_mm, 'holes');
 
     L = 80;
-    patch_act = extraer_parche_centrado(act_mm, L);
+    patch_act = extraer_parche_centrado(act_mm, L); %funcion local
     patch_sol = extraer_parche_centrado(sol_mm, L);
 
     if isempty(patch_act) || isempty(patch_sol)
